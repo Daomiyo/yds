@@ -29,7 +29,10 @@ class Config(dict):
         return Path(self["_root_dir"])
 
     def get_path(self, key: str) -> Path:
-        raw = self["paths"][key]
+        env_name = self.get("path_env", {}).get(key)
+        raw = os.getenv(env_name) if env_name else None
+        if not raw:
+            raw = self["paths"][key]
         path = Path(raw)
         if not path.is_absolute():
             path = self.root_dir / path

@@ -182,10 +182,6 @@ def split_manual_to_chunks(manual: ManualDoc) -> list[ManualChunk]:
         clean_text = normalize_text(text.replace(PIC_TOKEN, " "))
         if not clean_text:
             return
-        if manual.product_name == "健身追踪器" and "表带尺寸" in clean_text:
-            images = ["Manual16_51", "Manual16_52"]
-        if manual.product_name == "电钻" and "DCB107" in clean_text and "DCB112" in clean_text:
-            images = ["drill0_04", "drill0_05", "drill0_06"]
         cid = stable_id(f"{manual.manual_id}:{len(chunks)}:{clean_text[:80]}", "chunk")
         chunks.append(
             ManualChunk(

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 from src.common.config import load_config
 from src.common.io_utils import ensure_dir, read_json, read_jsonl, write_json, write_jsonl
 from src.common.text_utils import tokenize
+from src.models.embeddings import EmbeddingProvider, stable_hash_vector
 
 
 POLICIES = [
@@ -38,11 +38,7 @@ POLICIES = [
 
 
 def sparse_hash_vector(tokens: list[str], dim: int) -> dict[str, float]:
-    counts: Counter[int] = Counter()
-    for token in tokens:
-        counts[hash(token) % dim] += 1
-    norm = math.sqrt(sum(v * v for v in counts.values())) or 1.0
-    return {str(k): v / norm for k, v in counts.items()}
+    return stable_hash_vector(tokens, dim)
 
 
 def build_indexes(config_path: str) -> dict[str, Any]:
@@ -55,6 +51,7 @@ def build_indexes(config_path: str) -> dict[str, Any]:
     figures = read_jsonl(processed_dir / "figures.jsonl")
     image_map = read_json(processed_dir / "image_id_map.json")
     dim = int(cfg["embedding"]["dim"])
+    embedder = EmbeddingProvider(config_path)
 
     doc_tokens: list[list[str]] = []
     df: Counter[str] = Counter()
@@ -64,16 +61,26 @@ def build_indexes(config_path: str) -> dict[str, Any]:
         df.update(set(tokens))
     avgdl = sum(len(t) for t in doc_tokens) / max(1, len(doc_tokens))
 
+    chunk_texts = [
+        " ".join(chunk.get("section_path", [])) + " " + chunk["text"] for chunk in chunks
+    ]
+    neural_vectors: list[list[float]] | None = None
+    if embedder.is_neural:
+        neural_vectors = embedder.encode_texts(chunk_texts)
+
     chunk_index = []
     for chunk, tokens in zip(chunks, doc_tokens):
-        chunk_index.append(
-            {
-                **chunk,
-                "_tokens": tokens,
-                "_token_counts": dict(Counter(tokens)),
-                "_hash_vector": sparse_hash_vector(tokens, dim),
-            }
-        )
+        row = {
+            **chunk,
+            "_tokens": tokens,
+            "_token_counts": dict(Counter(tokens)),
+            "_hash_vector": sparse_hash_vector(tokens, dim),
+        }
+        chunk_index.append(row)
+
+    if neural_vectors is not None:
+        for row, vector in zip(chunk_index, neural_vectors):
+            row["_dense_vector"] = vector
 
     figure_index = []
     for fig in figures:
@@ -105,6 +112,8 @@ def build_indexes(config_path: str) -> dict[str, Any]:
             "dim": dim,
             "avgdl": avgdl,
             "doc_count": len(chunks),
+            "embedding_provider": cfg["embedding"].get("provider", "stable_hashing"),
+            "neural_dense": bool(neural_vectors is not None),
         },
         "df": dict(df),
         "chunks": chunk_index,

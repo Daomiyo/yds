@@ -96,7 +96,8 @@ class AnswerGenerator:
             else:
                 parts.append(summary)
         if selected_image_ids:
-            parts.append("<PIC>" * min(len(selected_image_ids), 3))
+            pic_count = min(len(selected_image_ids), max(1, len(plan.subquestions)))
+            parts.append("<PIC>" * pic_count)
         return "\n".join(parts)
 
     def extract_relevant_text(self, question: str, text: str) -> str:

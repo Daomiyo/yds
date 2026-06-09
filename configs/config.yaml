@@ -3,11 +3,20 @@ project:
   seed: 42
 
 paths:
-  knowledge_dir: "../赛题三：知识库资料/知识库资料"
-  image_dir: "../赛题三：知识库资料/知识库资料/插图"
+  knowledge_dir: "../知识库资料"
+  image_dir: "../知识库资料/插图"
   processed_dir: "data/processed"
   index_dir: "data/indexes"
   log_dir: "data/logs"
+  eval_dir: "data/eval"
+
+path_env:
+  knowledge_dir: "KNOWLEDGE_DIR"
+  image_dir: "IMAGE_DIR"
+  processed_dir: "PROCESSED_DIR"
+  index_dir: "INDEX_DIR"
+  log_dir: "LOG_DIR"
+  eval_dir: "EVAL_DIR"
 
 llm:
   base_url_env: "LLM_BASE_URL"
@@ -25,8 +34,27 @@ llm:
     rerank: "configs/prompts/rerank_prompt.txt"
 
 embedding:
-  provider: "local_hashing"
+  provider: "stable_hashing"
   dim: 2048
+  model_name_env: "EMBEDDING_MODEL"
+  batch_size: 16
+  device: "auto"
+  normalize: true
+
+reranker:
+  provider: "lexical"
+  model_name_env: "RERANKER_MODEL"
+  top_k: 6
+  device: "auto"
+
+vision:
+  provider: "none"
+  base_url_env: "VISION_BASE_URL"
+  api_key_env: "VISION_API_KEY"
+  model_env: "VISION_MODEL"
+  default_model: "qwen-vl-plus"
+  timeout_sec: 30
+  max_description_chars: 800
 
 retrieval:
   bm25_top_k: 30

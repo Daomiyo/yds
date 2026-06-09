@@ -10,6 +10,8 @@ from src.common.io_utils import read_json
 from src.common.text_utils import detect_product, stable_id, tokenize
 from src.data.schema import Evidence, EvidencePack, QueryPlan
 from src.indexes.build_indexes import sparse_hash_vector
+from src.models.embeddings import EmbeddingProvider
+from src.models.reranker import EvidenceReranker
 
 
 class Retriever:
@@ -25,6 +27,8 @@ class Retriever:
         self.avgdl = float(self.index["config"]["avgdl"])
         self.doc_count = int(self.index["config"]["doc_count"])
         self.dim = int(self.index["config"]["dim"])
+        self.embedder = EmbeddingProvider(config_path)
+        self.reranker = EvidenceReranker(config_path)
 
     def bm25(self, query_tokens: list[str], chunk: dict[str, Any]) -> float:
         counts = chunk.get("_token_counts", {})
@@ -44,6 +48,23 @@ class Retriever:
     def dense_score(self, query_vector: dict[str, float], chunk: dict[str, Any]) -> float:
         vec = chunk.get("_hash_vector", {})
         return sum(v * float(vec.get(k, 0.0)) for k, v in query_vector.items())
+
+    def neural_dense_scores(self, query: str, chunks: list[dict[str, Any]]) -> dict[str, float]:
+        if not chunks or not self.embedder.is_neural:
+            return {}
+        if not chunks[0].get("_dense_vector"):
+            return {}
+        try:
+            qvec = self.embedder.encode_texts([query])[0]
+        except Exception:
+            return {}
+        scores: dict[str, float] = {}
+        for chunk in chunks:
+            cvec = chunk.get("_dense_vector")
+            if not cvec:
+                continue
+            scores[chunk["chunk_id"]] = sum(float(a) * float(b) for a, b in zip(qvec, cvec))
+        return scores
 
     def policy_score(self, query_tokens: list[str], policy: dict[str, Any]) -> float:
         overlap = len(set(query_tokens) & set(policy.get("_tokens", [])))
@@ -89,10 +110,13 @@ class Retriever:
             if product_chunks:
                 chunks = product_chunks
 
+        neural_scores = self.neural_dense_scores(query, chunks)
         scored: list[tuple[float, dict[str, Any]]] = []
         for chunk in chunks:
             bm25 = self.bm25(tokens, chunk)
-            dense = self.dense_score(qvec, chunk)
+            dense = neural_scores.get(chunk["chunk_id"])
+            if dense is None:
+                dense = self.dense_score(qvec, chunk)
             metadata = 0.0
             if plan.product_name and plan.product_name == chunk.get("product_name"):
                 metadata += 2.5
@@ -107,13 +131,15 @@ class Retriever:
                 metadata += 18.0
             if "滤网" in plan.question and "清洁" in plan.question and "每两周" in chunk.get("text", ""):
                 metadata += 15.0
-            score = 0.50 * bm25 + 8.0 * dense + metadata
+            dense_weight = 12.0 if neural_scores else 8.0
+            score = 0.50 * bm25 + dense_weight * dense + metadata
             if score > 0:
                 scored.append((score, chunk))
         scored.sort(key=lambda x: x[0], reverse=True)
 
         evidences: list[Evidence] = []
-        for score, chunk in scored[:final_top_k]:
+        candidate_count = max(final_top_k, int(self.cfg["retrieval"].get("bm25_top_k", 30)))
+        for score, chunk in scored[:candidate_count]:
             image_ids = [
                 i for i in chunk.get("nearby_image_ids", []) if i in self.image_id_map
             ]
@@ -130,6 +156,7 @@ class Retriever:
                     score=float(score),
                 )
             )
+        evidences = self.reranker.rerank(plan, evidences)[:final_top_k]
         confidence = 0.0 if not evidences else min(1.0, evidences[0].score / 15)
         return EvidencePack(evidences=evidences, confidence=confidence)
 
